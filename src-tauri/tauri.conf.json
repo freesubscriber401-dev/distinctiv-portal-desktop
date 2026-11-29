@@ -1,0 +1,66 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Distinctiv Portal",
+  "version": "1.0.0",
+  "identifier": "com.distinctivmedia.portal",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "security": {
+      "csp": null,
+      "capabilities": ["default"]
+    },
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Distinctiv Portal",
+        "url": "https://distinctivmedia.com/portal/",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "preventOverflow": true,
+        "resizable": true,
+        "theme": "Dark",
+        "backgroundColor": "#0a0b0f",
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["distinctiv"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "app", "dmg"],
+    "publisher": "Distinctiv Media",
+    "copyright": "© Distinctiv Media",
+    "category": "Productivity",
+    "shortDescription": "Distinctiv Portal",
+    "longDescription": "The Distinctiv Media production portal as a native desktop app.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    }
+  }
+}

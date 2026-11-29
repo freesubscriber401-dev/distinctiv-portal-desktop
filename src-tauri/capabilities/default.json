@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The portal is a remote page and needs no native access. No permissions and no remote URLs are granted, so every Tauri command is denied to it. Everything native happens in Rust.",
+  "windows": ["main"],
+  "permissions": []
+}
