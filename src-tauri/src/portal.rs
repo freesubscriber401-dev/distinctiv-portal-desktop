@@ -90,7 +90,8 @@ pub fn create_window(app: &mut App, initial: Option<Url>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Brings the window to the front, whatever state it is in.
+/// Brings the window to the front, whatever state it is in. macOS needs `macos::raise`.
+#[cfg(not(target_os = "macos"))]
 pub fn focus(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();

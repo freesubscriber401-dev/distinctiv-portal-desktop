@@ -15,6 +15,9 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // Windows/Linux warm launch. macOS never passes links as arguments.
+            #[cfg(target_os = "macos")]
+            macos::bring_to_front(app);
+            #[cfg(not(target_os = "macos"))]
             portal::focus(app);
             if let Some(target) = links::deep_link_in_args(&argv) {
                 portal::open(app, target);
@@ -44,7 +47,7 @@ pub fn run() {
             {
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
-                    portal::focus(&handle);
+                    macos::bring_to_front(&handle);
                     if let Some(target) = event.urls().iter().find_map(links::deep_link_target) {
                         portal::open(&handle, target);
                     }
@@ -52,15 +55,22 @@ pub fn run() {
             }
 
             // Cold launch on every platform: start directly on the linked task.
-            let initial = app
-                .deep_link()
-                .get_current()?
+            let launch_urls = app.deep_link().get_current()?;
+            #[cfg(target_os = "macos")]
+            let opened_by_link = launch_urls.as_ref().is_some_and(|urls| !urls.is_empty());
+            let initial = launch_urls
                 .and_then(|urls| urls.iter().find_map(links::deep_link_target))
                 .or_else(|| links::deep_link_in_args(&std::env::args().collect::<Vec<_>>()));
             portal::create_window(app, initial)?;
 
             #[cfg(target_os = "macos")]
-            macos::setup(app.handle())?;
+            {
+                macos::setup(app.handle())?;
+                // Tauri activated the app before the window existed.
+                if opened_by_link {
+                    macos::bring_to_front(app.handle());
+                }
+            }
 
             Ok(())
         })
@@ -69,10 +79,10 @@ pub fn run() {
         .expect("failed to start Distinctiv Portal");
 
     app.run(|_app, _event| {
-        // macOS: the Dock icon was clicked.
+        // macOS: the Dock icon was clicked, or the app was opened again while running.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
-            portal::focus(_app);
+            macos::raise(_app);
         }
     });
 }

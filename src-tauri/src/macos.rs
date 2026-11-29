@@ -1,22 +1,25 @@
-//! What WKWebView leaves to the app and Tauri does not provide: JavaScript dialogs, downloads, and
-//! a menu with Reload and a Quit that respects unsaved text.
+//! What WKWebView leaves to the app and Tauri does not provide: JavaScript dialogs, downloads, a
+//! menu with Reload and a Quit that respects unsaved text, and coming to the front for a link.
 
-use std::{ffi::CStr, mem, path::Path, ptr};
+use std::{ffi::CStr, mem, path::Path, ptr, thread, time::Duration};
 
 use block2::Block;
 use objc2::{
-    ffi,
+    available, ffi,
     rc::Retained,
     runtime::{AnyObject, Bool, Imp, Sel},
     sel, MainThreadMarker,
 };
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSTextField};
-use objc2_foundation::{NSSize, NSString};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions,
+    NSRunningApplication, NSTextField, NSWindow, NSWorkspace, NSWorkspaceOpenConfiguration,
+};
+use objc2_foundation::{NSBundle, NSSize, NSString};
 use objc2_web_kit::WKWebView;
 use tauri::{
     menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
     webview::DownloadEvent,
-    AppHandle, Manager, Webview,
+    AppHandle, Manager, Webview, WebviewWindow,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -49,6 +52,113 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         window.with_webview(|webview| unsafe { add_javascript_dialogs(webview.inner().cast()) })?;
     }
     Ok(())
+}
+
+/// When to check that a link really brought the app forward, counted from the previous check. The
+/// browser is still closing its "Open Distinctiv Portal?" prompt when the link arrives, and can take
+/// the focus back. Short, so that it never fights a user who moves on to something else.
+const RECHECKS: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+];
+
+/// Puts the portal in front of every other app, for a link that was opened somewhere else.
+pub fn bring_to_front(app: &AppHandle) {
+    raise(app);
+
+    let app = app.clone();
+    thread::spawn(move || {
+        for (attempt, delay) in RECHECKS.into_iter().enumerate() {
+            thread::sleep(delay);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let active = MainThreadMarker::new()
+                    .is_none_or(|mtm| NSApplication::sharedApplication(mtm).isActive());
+                if active {
+                    return;
+                }
+                raise(&handle);
+                // Asking for ourselves was not enough, so have the system do it, once.
+                if attempt == 1 {
+                    activate_through_launch_services();
+                }
+            });
+        }
+    });
+}
+
+/// Unhides and unminimizes the window, orders it to the front and makes this the active app.
+pub fn raise(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(mtm), Some(window)) = (
+            MainThreadMarker::new(),
+            handle.get_webview_window(portal::MAIN),
+        ) else {
+            return;
+        };
+        raise_on_main_thread(&NSApplication::sharedApplication(mtm), &window);
+    });
+}
+
+/// Tauri's `set_focus` is not used here: it skips a window that is hidden or still unminimizing,
+/// and does not know the activation API of macOS 14.
+fn raise_on_main_thread(app: &NSApplication, window: &WebviewWindow) {
+    if app.isHidden() {
+        app.unhide(None);
+    }
+
+    let window = window.ns_window().unwrap_or(ptr::null_mut());
+    // SAFETY: Tauri returns its live NSWindow, and we are on the main thread.
+    if let Some(window) = unsafe { window.cast::<NSWindow>().as_ref() } {
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
+        }
+        // A dialog (such as the unsaved-text question) must keep the keyboard.
+        if let Some(dialog) = app.modalWindow() {
+            window.orderFrontRegardless();
+            dialog.orderFrontRegardless();
+        } else {
+            window.makeKeyAndOrderFront(None);
+            // Unlike the line above, this works while another app is still the active one.
+            window.orderFrontRegardless();
+        }
+    }
+
+    // macOS 14 replaced "ignoring other apps" with requests the system may decline. Older versions
+    // only know the deprecated calls.
+    if available!(macos = 14.0) {
+        app.activate();
+    }
+    #[allow(deprecated)]
+    {
+        NSRunningApplication::currentApplication().activateWithOptions(
+            NSApplicationActivationOptions::ActivateAllWindows
+                | NSApplicationActivationOptions::ActivateIgnoringOtherApps,
+        );
+        app.activateIgnoringOtherApps(true);
+    }
+}
+
+/// What `open -a` does. For the running app it arrives as a `Reopen` event, which only calls
+/// [`raise`], so this cannot repeat itself.
+fn activate_through_launch_services() {
+    let url = NSBundle::mainBundle().bundleURL();
+    // Not bundled under `tauri dev`: there this would open a folder in Finder.
+    if url
+        .pathExtension()
+        .is_none_or(|ext| ext.to_string() != "app")
+    {
+        return;
+    }
+    let configuration = NSWorkspaceOpenConfiguration::configuration();
+    configuration.setActivates(true);
+    NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(
+        &url,
+        &configuration,
+        None,
+    );
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
